@@ -217,3 +217,66 @@ export const ROOMS=D_ROOMS.map(R=>({...R,rects:R.rects.map(fitRect),view:VIEW[R.
 export const OPENINGS=D_OPENINGS.map(o=>{const r=fitRect(o.r);if(o.k==='door'){const along=(r[2]-r[0])>(r[3]-r[1])?0:1;const c=(r[along]+r[along+2])/2;if(r[along+2]-r[along]<0.85){r[along]=r2(c-0.425);r[along+2]=r2(c+0.425)}}return{...o,r}});
 export const ITEMS=D_ITEMS.map(fitItem);
 export const LAYOUT_VERSION=2;
+
+// ---------- alternative layouts for the family room & kitchen (real coordinates, metres) ----------
+// The room is 3.54 m wide (x 13.60 to 17.14) and 5.37 m long (z 3.65 to 9.015).
+// Door from the entrance on the west wall (z 6.51 to 7.36); windows on the east wall (z 4.46 to 5.63 and 7.10 to 8.32).
+// Every layout keeps a clear 80 cm path in from the door and keeps the air conditioner on the south wall.
+const K={x0:13.6,x1:17.14,z0:3.65,z1:9.015};
+let an=0;const A=(t,s,nm,x,z,rot,w,d,h,c,m,ex={})=>({id:'alt'+(++an),t,s,n:nm,r:'kitchen',x:r2(x),z:r2(z),rot,w,d,h,c,m,...ex});
+const keepAC=()=>A('ac','wall','Air conditioner',16.557,K.z1,180,0.9,0.22,0.3,'#f4f2ee','matte');
+const curtains=()=>[A('curtain','sheer','Sheer curtain',K.x1,5.045,-90,1.5,0.1,2.6,'#e9e1d4','fabric'),A('curtain','sheer','Sheer curtain',K.x1,7.71,-90,1.5,0.1,2.6,'#e9e1d4','fabric')];
+export const ALTS={kitchen:[
+  {id:'A',name:'Round table and cosy lounge',
+   desc:'A round table for 4 by the first window, with a slim console and art on the wall beside it. A 3-seat sofa and a round armchair face a TV wall at the far end.',
+   items:[
+    A('table','round','Round dining table',15.45,5.05,0,1.1,1.1,0.76,'#e8e2d8','whiteMarble'),
+    A('chair','dining','Dining chair',15.45,4.38,0,0.5,0.52,0.86,'#d9cdb9','boucle'),
+    A('chair','dining','Dining chair',15.45,5.72,180,0.5,0.52,0.86,'#d9cdb9','boucle'),
+    A('chair','dining','Dining chair',14.78,5.05,90,0.5,0.52,0.86,'#d9cdb9','boucle'),
+    A('chair','dining','Dining chair',16.12,5.05,-90,0.5,0.52,0.86,'#d9cdb9','boucle'),
+    A('light','pendant','Pendant light',15.45,5.05,0,0.6,0.6,2.1,'#efe0c0','gold'),
+    A('cabinet','console','Slim console',K.x0+0.175,4.6,90,1.4,0.35,0.8,'#5c4436','walnut'),
+    A('art','abstract','Artwork',K.x0,4.6,90,0.9,0.03,0.7,'#b5652d','matte'),
+    A('rug','rect','Lounge rug',15.45,7.95,0,2.4,1.7,0.01,'#d8c8ae','rug'),
+    A('sofa','modern','3-seat sofa',15.5,7.0,0,2.1,0.9,0.82,'#cbbfae','fabric',{p:'#a46a3e'}),
+    A('armchair','tub','Round armchair',16.55,8.15,-90,0.75,0.75,0.75,'#8a5a3c','velvet'),
+    A('table','oval','Oval coffee table',15.3,8.0,0,1.0,0.55,0.38,'#cdb99f','lightWood'),
+    A('cabinet','fluted','TV unit',15.1,K.z1-0.2,180,1.8,0.4,0.5,'#cbbba6','lightWood'),
+    A('tv','wall','TV',15.1,K.z1,180,1.2,0.03,0.72,'#111111','lacquer'),
+    A('plant','leafy','Plant',13.95,8.65,0,0.6,0.6,1.2,'#4f6b3a','plant'),
+    ...curtains(),keepAC()]},
+  {id:'B',name:'Dining for 6 and a window sofa',
+   desc:'A rectangular table for 6 runs along the room. The sofa sits under the second window and faces a TV on the wall beside the door, which leaves the middle of the room open.',
+   items:[
+    A('table','rect','Dining table',15.37,5.3,90,1.8,0.9,0.76,'#5c4436','walnut'),
+    ...[4.85,5.75].flatMap(z=>[A('chair','dining','Dining chair',14.67,z,90,0.48,0.52,0.86,'#e4dccd','fabric'),A('chair','dining','Dining chair',16.07,z,-90,0.48,0.52,0.86,'#e4dccd','fabric')]),
+    A('chair','dining','Dining chair',15.37,4.18,0,0.48,0.52,0.86,'#6e2a26','velvet'),
+    A('chair','dining','Dining chair',15.37,6.44,180,0.48,0.52,0.86,'#6e2a26','velvet'),
+    A('light','pendant','Pendant lights',15.37,5.3,90,1.2,0.3,2.1,'#efe0c0','gold'),
+    A('rug','rect','Lounge rug',15.3,8.0,0,2.2,1.6,0.01,'#cfc4b4','rug'),
+    A('sofa','modern','Sofa under the window',16.68,7.95,-90,2.0,0.88,0.82,'#a59d92','fabric',{p:'#b0582f'}),
+    A('table','nest','Round coffee tables',15.35,7.95,0,0.9,0.9,0.4,'#4a3a2e','walnut'),
+    A('table','pouf','Pouf',14.85,8.55,0,0.5,0.5,0.42,'#efe7da','boucle'),
+    A('cabinet','float','Floating TV shelf',K.x0+0.2,8.2,90,1.4,0.35,0.35,'#5c4436','walnut'),
+    A('tv','wall','TV',K.x0,8.2,90,1.1,0.03,0.66,'#111111','lacquer'),
+    A('art','lines','Artwork',15.37,K.z0,0,0.9,0.03,0.6,'#d8ccb8','matte'),
+    A('plant','pampas','Pampas vase',16.8,4.0,0,0.4,0.4,1.1,'#d9c6a5','plant'),
+    ...curtains(),keepAC()]},
+  {id:'C',name:'Banquette corner and media wall',
+   desc:'A built-in banquette along the wall to the guest toilet seats 5 with three chairs. An L-shaped sofa faces a wood-slat media wall at the far end.',
+   items:[
+    A('panel','slats','Wood slat wall',15.37,K.z0,0,3.0,0.04,1.1,'#8a6e5a','walnut'),
+    A('sofa','modern','Built-in banquette',15.37,K.z0+0.32,0,2.4,0.62,0.85,'#8a5a3c','leather'),
+    A('table','rect','Dining table',15.37,4.72,0,1.6,0.8,0.76,'#e8e2d8','whiteMarble'),
+    ...[14.82,15.37,15.92].map(x=>A('chair','bistro','Dining chair',x,5.42,180,0.46,0.5,0.82,'#2b2b2b','metal')),
+    A('light','pendant','Pendant lights',15.37,4.72,0,1.2,0.3,2.1,'#efe0c0','gold'),
+    A('rug','round','Round rug',15.5,7.75,0,2.0,2.0,0.01,'#d8c8ae','rug'),
+    A('sofa','sectional','L-shaped sofa',15.75,7.15,0,2.5,0.9,0.8,'#cbbfae','fabric',{chaise:1,cd:1.5,p:'#5d6b3c'}),
+    A('table','pouf','Pouf table',15.4,8.15,0,0.6,0.6,0.42,'#e9e0d0','boucle'),
+    A('panel','slats','Media wall',15.37,K.z1,180,3.0,0.04,2.4,'#5c4436','walnut'),
+    A('cabinet','float','Floating media shelf',15.37,K.z1-0.2,180,2.0,0.35,0.35,'#2b2624','lacquer'),
+    A('tv','wall','TV',15.37,K.z1-0.05,180,1.2,0.03,0.72,'#111111','lacquer'),
+    A('plant','leafy','Plant',13.95,8.65,0,0.6,0.6,1.2,'#4f6b3a','plant'),
+    ...curtains(),keepAC()]},
+]};

@@ -5,7 +5,7 @@ import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
 import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
 import {GTAOPass} from 'three/addons/postprocessing/GTAOPass.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
-import {ROOMS,OPENINGS,ITEMS,H,fitItem,toRealX,toRealZ,toDesignX,toDesignZ,LAYOUT_VERSION} from './plan.js';
+import {ROOMS,OPENINGS,ITEMS,H,fitItem,toRealX,toRealZ,toDesignX,toDesignZ,LAYOUT_VERSION,ALTS} from './plan.js';
 import {FLOORS,MATS,floorMat} from './tex.js';
 import {buildItem,TYPES,STYLES,WALLMOUNT} from './furn.js';
 import {buildShell,walkable,roomAt,wallMats,cellAt,type as cellType,T} from './world.js';
@@ -129,7 +129,12 @@ function updateSel(){const g=sel&&groups.get(sel);if(g){selBox.box.setFromObject
 
 // ---------- editing ----------
 const itemById=id=>S.items.find(i=>i.id===id);
-const origById=id=>ORIG.items.find(i=>i.id===id);
+// The starting point for the change list: the designer's concept, with any alternative room layout the person picked swapped in.
+function baseItems(){let items=ORIG.items;for(const[room,id]of Object.entries(S.alts||{})){const L=ALTS[room]?.find(a=>a.id===id);if(L)items=items.filter(i=>i.r!==room).concat(L.items)}return items}
+const origById=id=>baseItems().find(i=>i.id===id);
+function applyAlt(room,id){commit();S.items=S.items.filter(i=>i.r!==room);const L=ALTS[room]?.find(a=>a.id===id);S.alts={...(S.alts||{})};
+  if(L){S.alts[room]=id;S.items.push(...clone(L.items))}else{delete S.alts[room];S.items.push(...clone(ORIG.items.filter(i=>i.r===room)))}
+  sel=null;rebuildAll();changed();renderPane();toast(L?`Layout ${L.id}: ${L.name}`:"Back to the designer's layout")}
 function commit(){hist.push(JSON.stringify(S));if(hist.length>60)hist.shift()}
 function changed(){save();renderPane(true)}
 function undo(){const s=hist.pop();if(!s){toast('Nothing to undo');return}S=JSON.parse(s);rebuildAll();save();renderPane();toast('Undone')}
@@ -179,7 +184,10 @@ function renderPane(soft){if(soft&&document.activeElement&&pane.contains(documen
       h+=`<h3>Floor</h3><div class="grid2">${Object.entries(FLOORS).map(([k,f])=>`<button class="chipb${st.floor===k?' on':''}" data-floor="${k}">${esc(f.name)}</button>`).join('')}</div>`;
       h+=`<h3>Wall paint</h3>${sw(WPAL,st.wall,'wall')}`;
       h+=`<h3>Note for the designer about this room</h3><textarea data-rnote placeholder="e.g. Can we add a window seat here?">${esc(st.note||'')}</textarea>`;
-      h+=`<div class="row" style="margin-top:10px"><button data-act="walkhere">Walk here</button></div>`;h+=refs(R)}}
+      h+=`<div class="row" style="margin-top:10px"><button data-act="walkhere">Walk here</button></div>`;
+      if(ALTS[R.id]){const cur=S.alts?.[R.id]||'';h+=`<h3>Try another layout for this room</h3><div class="muted">Same room, same real size. Each layout replaces the furniture here; Undo brings it back.</div><div class="grid2" style="margin-top:8px"><button class="chipb${!cur?' on':''}" data-alt="${R.id}|">Designer's layout</button>${ALTS[R.id].map(a=>`<button class="chipb${cur===a.id?' on':''}" data-alt="${R.id}|${a.id}">${a.id}: ${esc(a.name)}</button>`).join('')}</div>`;
+        const L=ALTS[R.id].find(a=>a.id===cur);if(L)h+=`<p class="muted" style="margin-top:8px">${esc(L.desc)}</p>`}
+      h+=refs(R)}}
   if(curTab==='add'){const R=curRoom;h+=`<h2>Add a piece</h2><div class="muted">It appears in front of you${R?' in the '+esc(R.name.toLowerCase()):''}; then move the pointer to place it and click to drop.</div><div class="grid2" style="margin-top:12px">${CATALOG.map((c,i)=>`<button class="chipb" data-add="${i}">${esc(c[2])}</button>`).join('')}</div>`}
   if(curTab==='changes'){const ch=changes();h+=`<h2>Your changes</h2><div class="muted">${ch.count?`${ch.count} change${ch.count>1?'s':''} from the designer's concept.`:"Nothing changed yet: this is exactly the designer's concept."}</div>`;
     h+=`<div class="row" style="margin:10px 0"><button data-act="undo"${hist.length?'':' disabled'}>Undo</button><button data-act="resetall">Start over</button></div><div id="resetq"></div>`;
@@ -192,7 +200,7 @@ function renderPane(soft){if(soft&&document.activeElement&&pane.contains(documen
     h+=`<h3>Design file</h3><div class="muted">Keeps every change, so you can open it again later or on another device.</div><div class="grid2" style="margin-top:8px"><button data-act="savejson">Save design file</button><label class="chipb" style="display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:10px;background:var(--chip);cursor:pointer">Open design file<input type="file" accept=".json,application/json" data-open hidden></label></div>`;
     h+=`<h3>About accuracy</h3><div class="muted">The concept book has no measurements, so room sizes were read off the designer's top-view picture and may be off by about 10%. Ceiling height (2.9 m) and the main entrance door position are guesses. Send me the floor plan with dimensions and I can make it exact.</div>`}
   pane.innerHTML=h}
-pane.addEventListener('click',e=>{const b=e.target.closest('[data-col],[data-mat],[data-style],[data-act],[data-floor],[data-wall],[data-add],[data-go],[data-zoom],[data-unsnap]');if(!b)return;const d=b.dataset;const it=sel&&itemById(sel);
+pane.addEventListener('click',e=>{const b=e.target.closest('[data-alt],[data-col],[data-mat],[data-style],[data-act],[data-floor],[data-wall],[data-add],[data-go],[data-zoom],[data-unsnap]');if(!b)return;const d=b.dataset;const it=sel&&itemById(sel);
   if(d.zoom!==undefined){$('#zoom img').src=b.src;$('#zoom').style.display='flex';return}
   if(d.col&&it){setProp(sel,{c:d.col});return}
   if(d.mat&&it){const def=MATS[d.mat].def;setProp(sel,{m:d.mat,...(def&&def!=='#ffffff'?{c:def}:d.mat==='blackMarble'?{c:'#2b2624'}:{})});return}
@@ -201,6 +209,7 @@ pane.addEventListener('click',e=>{const b=e.target.closest('[data-col],[data-mat
   if(d.wall){setRoom(selRoom||curRoom.id,{wall:d.wall});return}
   if(d.add!==undefined){addPiece(+d.add);return}
   if(d.go){sel=d.go;selRoom=null;const i=itemById(sel);if(i){if(mode==='walk'){setMode('bird')}controls.target.set(i.x,0,i.z);camera.position.set(i.x,9,i.z+6);controls.update()}updateSel();tab('edit');return}
+  if(d.alt!==undefined){const[room,id]=d.alt.split('|');applyAlt(room,id);return}
   if(d.unsnap!==undefined){snaps.splice(+d.unsnap,1);renderPane();return}
   const a=d.act;if(!a)return;
   if(a==='move'){startMove(false)}else if(a==='l')turn(15);else if(a==='r')turn(-15);else if(a==='dup')dup();else if(a==='del')removeSel();
@@ -236,7 +245,8 @@ const near=(a,b)=>Math.abs(a-b)<0.03;
 function dirWord(dx,dz){const ax=Math.abs(dx),az=Math.abs(dz);const h=dx>0?'right':'left',v=dz>0?'down':'up';if(ax>az*2)return`to the ${h} on the plan`;if(az>ax*2)return`${v} on the plan`;return`${v} and to the ${h} on the plan`}
 function changes(){const out={};let count=0;const add=(room,t,id,note)=>{(out[room]||(out[room]=[])).push({t,id,note});count++};
   const nm=r=>roomById(r)?.name||r;
-  ORIG.items.forEach(o=>{const it=itemById(o.id);if(!it){add(nm(o.r),`Remove the ${o.n.toLowerCase()}.`);return}
+  for(const[room,id]of Object.entries(S.alts||{})){const L=ALTS[room]?.find(a=>a.id===id);if(L)add(nm(room),`Use alternative layout ${L.id}, "${L.name}", instead of the designer's layout: ${L.desc}`)}
+  baseItems().forEach(o=>{const it=itemById(o.id);if(!it){add(nm(o.r),`Remove the ${o.n.toLowerCase()}.`);return}
     const L=[];const nmx=it.n.toLowerCase();
     if(it.s!==o.s)L.push(`Swap the ${nmx} for the "${(STYLES[it.t]||[]).find(s=>s[0]===it.s)?.[1]||it.s}" style.`);
     if(it.m!==o.m)L.push(`Change the ${nmx} material from ${MATS[o.m]?.name||o.m} to ${MATS[it.m]?.name||it.m}.`);
@@ -317,5 +327,5 @@ try{if(!localStorage.getItem('rockvera-seen'))$('#modal').style.display='flex'}c
 function loop(t){const dt=Math.min(0.05,(t-last)/1000);last=t;step(dt);if(mode==='bird')placeLabels();if(dirty||keys.size||joy.x||joy.y){draw();dirty=false;placeMe()}requestAnimationFrame(loop)}
 rebuildShell();rebuildAll();resize();setMode('walk');goRoom(roomById('foyer'));me.x=toRealX(17.1);me.z=toRealZ(4.4);me.yaw=-100;applyWalkCam();renderPane();
 $('#loading').remove();requestAnimationFrame(loop);
-window.__rv={fx:()=>({composer,gtao,sun,renderer}),draw,pane:()=>document.querySelector('#pane'),makePdf,S:()=>S,setMode,goRoom,ROOMS,me,applyWalkCam,changes,camera,controls,grab,itemById,select:id=>{sel=id;updateSel();renderPane()}};
+window.__rv={applyAlt,fx:()=>({composer,gtao,sun,renderer}),draw,pane:()=>document.querySelector('#pane'),makePdf,S:()=>S,setMode,goRoom,ROOMS,me,applyWalkCam,changes,camera,controls,grab,itemById,select:id=>{sel=id;updateSel();renderPane()}};
 }
