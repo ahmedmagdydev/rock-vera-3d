@@ -8,7 +8,7 @@ import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {ROOMS,OPENINGS,ITEMS,H,fitItem,toRealX,toRealZ,toDesignX,toDesignZ,LAYOUT_VERSION,ALTS} from './plan.js';
 import {FLOORS,MATS,floorMat} from './tex.js';
 import {buildItem,TYPES,STYLES,WALLMOUNT} from './furn.js';
-import {buildShell,walkable,roomAt,wallMats,cellAt,type as cellType,T} from './world.js';
+import {buildShell,walkable,roomAt,wallMats,cellAt,type as cellType,T,slideSide,doorRooms} from './world.js';
 {
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -55,12 +55,13 @@ if(fxOn){composer=new EffectComposer(renderer,new THREE.WebGLRenderTarget(2,2,{s
 function draw(){updateShadows();if(composer)composer.render();else renderer.render(scene,camera)}
 
 let shell=null,cut=false;const clipTop=new THREE.Plane(new THREE.Vector3(0,-1,0),1.3);
-function rebuildShell(){if(shell){scene.remove(shell);shell.traverse(o=>{if(o.geometry)o.geometry.dispose()})}shell=buildShell(scene,cut);applyRoomFinishes();shadowsDirty()}
+function rebuildShell(){if(shell){scene.remove(shell);shell.traverse(o=>{if(o.geometry)o.geometry.dispose()})}builtDoors=JSON.stringify(S.doors||{});shell=buildShell(scene,cut,S.doors||{});applyRoomFinishes();shadowsDirty()}
 function applyRoomFinishes(){if(!shell)return;shell.traverse(o=>{if(o.userData.kind==='floor'){const f=S.rooms[o.userData.room]?.floor;if(f)o.material=floorMat(f)}});ROOMS.forEach(R=>wallMats[R.id].color.set(S.rooms[R.id]?.wall||R.wall));dirty=true}
 
 const itemsRoot=new THREE.Group();scene.add(itemsRoot);const groups=new Map();
 function rebuildItem(it){const old=groups.get(it.id);if(old){itemsRoot.remove(old)}const g=buildItem(it);itemsRoot.add(g);groups.set(it.id,g);shadowsDirty();return g}
-function rebuildAll(){itemsRoot.clear();groups.clear();S.items.forEach(rebuildItem);applyRoomFinishes();updateSel()}
+let builtDoors='{}';
+function rebuildAll(){if(shell&&JSON.stringify(S.doors||{})!==builtDoors)rebuildShell();itemsRoot.clear();groups.clear();S.items.forEach(rebuildItem);applyRoomFinishes();updateSel()}
 
 // ---------- modes & camera ----------
 let mode='walk';const me={x:12.8,z:8.4,yaw:0,pitch:-4};
@@ -76,7 +77,7 @@ $('#mWalk').onclick=()=>setMode('walk');$('#mBird').onclick=()=>setMode('bird');
 function goRoom(R){if(mode==='walk'){me.x=R.view[0];me.z=R.view[1];me.yaw=R.view[2];me.pitch=-4;applyWalkCam()}else{const[x0,z0,x1,z1]=R.rects[0];const cx=(x0+x1)/2,cz=(z0+z1)/2;const d=Math.max(x1-x0,z1-z0)*1.3+4;controls.target.set(cx,0,cz);camera.position.set(cx,d*0.9,cz+d*0.7);controls.update()}curRoom=R;renderPane();dirty=true}
 let curRoom=roomById('foyer');
 $('#rooms').innerHTML=ROOMS.map(R=>`<button data-r="${R.id}">${esc(R.name)}</button>`).join('');
-$('#rooms').onclick=e=>{const b=e.target.closest('button');if(b){sel=null;selRoom=null;goRoom(roomById(b.dataset.r))}};
+$('#rooms').onclick=e=>{const b=e.target.closest('button');if(b){sel=null;selRoom=null;selDoor=null;goRoom(roomById(b.dataset.r))}};
 
 // room labels for bird's-eye
 const labels=ROOMS.map(R=>{const d=document.createElement('div');d.textContent=R.name;$('#labels').appendChild(d);const[x0,z0,x1,z1]=R.rects[0];return{d,v:new THREE.Vector3((x0+x1)/2,1.3,(z0+z1)/2)}});
@@ -87,7 +88,7 @@ const keys=new Set();
 addEventListener('keydown',e=>{if(e.target.closest('input,textarea,select'))return;const k=e.key.toLowerCase();
   if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();undo();return}
   if(k==='h'&&!e.ctrlKey&&!e.metaKey){foldAll();return}
-  if(k==='escape'){if(moving)cancelMove();else{sel=null;selRoom=null;updateSel();renderPane()}return}
+  if(k==='escape'){if(moving)cancelMove();else{sel=null;selRoom=null;selDoor=null;updateSel();renderPane()}return}
   if(sel&&(k==='delete'||k==='backspace')){e.preventDefault();removeSel();return}
   if(sel&&k==='r'){turn(15);return}
   if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','q','e'].includes(k)){keys.add(k);if(k.startsWith('arrow'))e.preventDefault()}});
@@ -103,10 +104,10 @@ function step(dt){if(mode!=='walk')return;let f=0,s=0,t=0;
 
 // ---------- pointer: look, select, drag ----------
 const ray=new THREE.Raycaster(),ndc=new THREE.Vector2(),floorPlane=new THREE.Plane(new THREE.Vector3(0,1,0),0);
-let down=null,sel=null,selRoom=null,moving=null,moveStart=null;
+let selDoor=null;let down=null,sel=null,selRoom=null,moving=null,moveStart=null;
 function setNdc(e){const r=renderer.domElement.getBoundingClientRect();ndc.set(((e.clientX-r.left)/r.width)*2-1,-((e.clientY-r.top)/r.height)*2+1);ray.setFromCamera(ndc,camera)}
 function pick(e){setNdc(e);const hits=ray.intersectObjects([itemsRoot,shell],true).filter(h=>h.object.visible&&h.object.userData.kind!=='ceiling'&&h.object.userData.kind!=='glass'&&(h.object.material?.opacity??1)>0.25);
-  for(const h of hits){if(h.object.userData.itemId)return{item:h.object.userData.itemId};if(h.object.userData.room)return{room:h.object.userData.room};if(h.object.userData.kind==='wallbody'){const R=roomAt(h.point.x,h.point.z);return R?{room:R.id}:null}}return null}
+  for(const h of hits){if(h.object.userData.itemId)return{item:h.object.userData.itemId};if(h.object.userData.door!==undefined)return{door:h.object.userData.door};if(h.object.userData.room)return{room:h.object.userData.room};if(h.object.userData.kind==='wallbody'){const R=roomAt(h.point.x,h.point.z);return R?{room:R.id}:null}}return null}
 function floorPoint(e){setNdc(e);const p=new THREE.Vector3();return ray.ray.intersectPlane(floorPlane,p)?p:null}
 const cvs=renderer.domElement;
 cvs.addEventListener('pointerdown',e=>{cvs.setPointerCapture(e.pointerId);down={x:e.clientX,y:e.clientY,yaw:me.yaw,pitch:me.pitch,moved:false,btn:e.button};
@@ -114,7 +115,7 @@ cvs.addEventListener('pointerdown',e=>{cvs.setPointerCapture(e.pointerId);down={
 cvs.addEventListener('pointermove',e=>{if(moving){const p=floorPoint(e);if(p)moveTo(p.x,p.z);return}if(!down)return;const dx=e.clientX-down.x,dy=e.clientY-down.y;if(Math.hypot(dx,dy)>5)down.moved=true;
   if(mode==='walk'&&down.moved){me.yaw=down.yaw-dx*0.22;me.pitch=Math.max(-70,Math.min(60,down.pitch-dy*0.18));applyWalkCam()}});
 cvs.addEventListener('pointerup',e=>{const d=down;down=null;if(moving){if(moving.drag||!d||!d.moved)endMove();if(mode==='bird')controls.enabled=true;return}if(!d||d.moved||d.btn!==0)return;
-  const p=pick(e);if(p?.item){sel=p.item;selRoom=null;tab('edit')}else if(p?.room){sel=null;selRoom=p.room;tab('edit')}else{sel=null;selRoom=null}updateSel();renderPane()});
+  const p=pick(e);selDoor=null;if(p?.item){sel=p.item;selRoom=null;tab('edit')}else if(p?.door!==undefined){sel=null;selRoom=null;selDoor=p.door;tab('edit')}else if(p?.room){sel=null;selRoom=p.room;tab('edit')}else{sel=null;selRoom=null}updateSel();renderPane()});
 cvs.addEventListener('contextmenu',e=>e.preventDefault());
 
 // joystick for touch screens
@@ -137,6 +138,19 @@ function applyAlt(room,id){commit();S.items=S.items.filter(i=>i.r!==room);const 
   sel=null;rebuildAll();changed();renderPane();toast(L?`Layout ${L.id}: ${L.name}`:"Back to the designer's layout")}
 function commit(){hist.push(JSON.stringify(S));if(hist.length>60)hist.shift()}
 function changed(){save();renderPane(true)}
+// ---------- doors ----------
+const DOOR_STYLES=[['swing',"Hinged (designer's)"],['barn','Sliding, on the wall'],['pocket','Sliding, into the wall']];
+const DOOR_WORDS={barn:'a sliding door that runs on a rail on the wall face (barn style)',pocket:'a pocket sliding door that slides inside the wall'};
+const doorIds=()=>OPENINGS.map((o,i)=>o.k==='door'?i:-1).filter(i=>i>=0);
+function doorName(oi){const o=OPENINGS[oi];if(o.front)return'Front door';const rs=doorRooms(o);return rs.length>1?`Door between ${rs[0].name} and ${rs[1].name}`:`Door of the ${(rs[0]?.name||'room').toLowerCase()}`}
+function doorStyle(oi){return(S.doors?.[oi]||'swing').replace('-flip','')}
+const doorFlipped=oi=>/-flip$/.test(S.doors?.[oi]||'');
+const canFlip=oi=>{const o=OPENINGS[oi];return slideSide(o,false)!==slideSide(o,true)};
+function flipDoor(oi){if(doorStyle(oi)==='swing')return;commit();S.doors={...S.doors};S.doors[oi]=doorStyle(oi)+(doorFlipped(oi)?'':'-flip');rebuildShell();changed();renderPane();toast('Door now slides the other way')}
+function setDoor(oi,style,all){const can=i=>style==='swing'||slideSide(OPENINGS[i])!==0;const list=(all?doorIds().filter(i=>style==='swing'||!OPENINGS[i].front):[oi]).filter(can);if(!list.length){toast('There is not enough wall beside this door for it to slide');return}
+  commit();S.doors={...(S.doors||{})};list.forEach(i=>{if(style==='swing')delete S.doors[i];else S.doors[i]=style+(doorFlipped(i)?'-flip':'')});rebuildShell();changed();renderPane();
+  toast(all?`${list.length} doors changed`:`${doorName(oi)}: ${DOOR_STYLES.find(d=>d[0]===style)[1].toLowerCase()}`)}
+function doorRow(oi){const cur=doorStyle(oi),ok=slideSide(OPENINGS[oi])!==0;return`<div class="grid3">${DOOR_STYLES.map(([k,n])=>`<button class="chipb${cur===k?' on':''}" data-door="${oi}|${k}"${k!=='swing'&&!ok?' disabled title="Not enough wall beside this door"':''}>${esc(n)}</button>`).join('')}</div>`}
 function undo(){const s=hist.pop();if(!s){toast('Nothing to undo');return}S=JSON.parse(s);rebuildAll();save();renderPane();toast('Undone')}
 function setProp(id,patch){const it=itemById(id);if(!it)return;commit();Object.assign(it,patch);rebuildItem(it);updateSel();changed()}
 function turn(deg){const it=itemById(sel);if(it)setProp(sel,{rot:(((it.rot||0)+deg+540)%360)-180})}
@@ -170,7 +184,14 @@ function slider(lbl,key,val,min,max){return`<label class="sl">${lbl}<input type=
 function renderPane(soft){if(soft&&document.activeElement&&pane.contains(document.activeElement)&&document.activeElement.matches('textarea,input[type=text]'))return;
   let h='';
   if(curTab==='edit'){const it=sel&&itemById(sel);
-    if(it){const o=origById(it.id);const R=roomById(it.r);h+=`<h2>${esc(it.n)}</h2><div class="muted">${esc(R?.name||'')} · ${o?"from the designer's concept":'added by you'}</div>`;
+    if(selDoor!==null&&!it){const ok=slideSide(OPENINGS[selDoor])!==0;h+=`<h2>${esc(doorName(selDoor))}</h2><div class="muted">Choose how this door opens. A sliding door needs a stretch of plain wall beside it as wide as the door.</div>`;
+      h+=`<h3>Door type</h3>${doorRow(selDoor)}`;
+      if(!ok)h+=`<p class="muted" style="margin-top:8px">There isn't enough plain wall beside this door for it to slide.</p>`;
+      if(doorStyle(selDoor)!=='swing'&&canFlip(selDoor))h+=`<div class="row" style="margin-top:8px"><button data-act="flipdoor">Slide the other way</button></div>`;
+      if(doorStyle(selDoor)==='pocket')h+=`<p class="muted" style="margin-top:8px">A door that slides into the wall needs a thicker wall (about 15 cm) on that side, so the builder adds a pocket frame.</p>`;
+      if(doorStyle(selDoor)==='barn')h+=`<p class="muted" style="margin-top:8px">The door hangs on a rail and covers the wall beside the opening when open, so nothing can hang on that part of the wall.</p>`;
+      h+=`<div class="row" style="margin-top:12px"><button data-door="${selDoor}|barn|all">Make every inside door slide on the wall</button><button data-door="${selDoor}|pocket|all">Make every inside door slide into the wall</button><button data-door="${selDoor}|swing|all">Put every door back to hinged</button></div>`}
+    else if(it){const o=origById(it.id);const R=roomById(it.r);h+=`<h2>${esc(it.n)}</h2><div class="muted">${esc(R?.name||'')} · ${o?"from the designer's concept":'added by you'}</div>`;
       h+=`<h3>Colour</h3>${sw(PAL,it.c,'col')}`;
       const ms=matsFor(it.t);if(ms.length)h+=`<h3>Material</h3><div class="row">${ms.map(m=>`<button class="chipb${it.m===m?' on':''}" data-mat="${m}">${MATS[m].name}</button>`).join('')}</div>`;
       if(STYLES[it.t])h+=`<h3>Swap style</h3><div class="row">${STYLES[it.t].map(([k,n])=>`<button class="chipb${it.s===k?' on':''}" data-style="${k}">${esc(n)}</button>`).join('')}</div>`;
@@ -185,6 +206,7 @@ function renderPane(soft){if(soft&&document.activeElement&&pane.contains(documen
       h+=`<h3>Wall paint</h3>${sw(WPAL,st.wall,'wall')}`;
       h+=`<h3>Note for the designer about this room</h3><textarea data-rnote placeholder="e.g. Can we add a window seat here?">${esc(st.note||'')}</textarea>`;
       h+=`<div class="row" style="margin-top:10px"><button data-act="walkhere">Walk here</button></div>`;
+      const ds=doorIds().filter(i=>doorRooms(OPENINGS[i]).includes(R));if(ds.length)h+=`<h3>Doors</h3><div class="muted">You can also click a door to change it.</div>`+ds.map(i=>`<div style="margin-top:8px"><div class="muted" style="margin-bottom:4px">${esc(doorName(i))}</div>${doorRow(i)}</div>`).join('');
       if(ALTS[R.id]){const cur=S.alts?.[R.id]||'';h+=`<h3>Try another layout for this room</h3><div class="muted">Same room, same real size. Each layout replaces the furniture here; Undo brings it back.</div><div class="grid2" style="margin-top:8px"><button class="chipb${!cur?' on':''}" data-alt="${R.id}|">Designer's layout</button>${ALTS[R.id].map(a=>`<button class="chipb${cur===a.id?' on':''}" data-alt="${R.id}|${a.id}">${a.id}: ${esc(a.name)}</button>`).join('')}</div>`;
         const L=ALTS[R.id].find(a=>a.id===cur);if(L)h+=`<p class="muted" style="margin-top:8px">${esc(L.desc)}</p>`}
       h+=refs(R)}}
@@ -200,7 +222,7 @@ function renderPane(soft){if(soft&&document.activeElement&&pane.contains(documen
     h+=`<h3>Design file</h3><div class="muted">Keeps every change, so you can open it again later or on another device.</div><div class="grid2" style="margin-top:8px"><button data-act="savejson">Save design file</button><label class="chipb" style="display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:10px;background:var(--chip);cursor:pointer">Open design file<input type="file" accept=".json,application/json" data-open hidden></label></div>`;
     h+=`<h3>About accuracy</h3><div class="muted">The concept book has no measurements, so room sizes were read off the designer's top-view picture and may be off by about 10%. Ceiling height (2.9 m) and the main entrance door position are guesses. Send me the floor plan with dimensions and I can make it exact.</div>`}
   pane.innerHTML=h}
-pane.addEventListener('click',e=>{const b=e.target.closest('[data-alt],[data-col],[data-mat],[data-style],[data-act],[data-floor],[data-wall],[data-add],[data-go],[data-zoom],[data-unsnap]');if(!b)return;const d=b.dataset;const it=sel&&itemById(sel);
+pane.addEventListener('click',e=>{const b=e.target.closest('[data-door],[data-alt],[data-col],[data-mat],[data-style],[data-act],[data-floor],[data-wall],[data-add],[data-go],[data-zoom],[data-unsnap]');if(!b)return;const d=b.dataset;const it=sel&&itemById(sel);
   if(d.zoom!==undefined){$('#zoom img').src=b.src;$('#zoom').style.display='flex';return}
   if(d.col&&it){setProp(sel,{c:d.col});return}
   if(d.mat&&it){const def=MATS[d.mat].def;setProp(sel,{m:d.mat,...(def&&def!=='#ffffff'?{c:def}:d.mat==='blackMarble'?{c:'#2b2624'}:{})});return}
@@ -209,11 +231,13 @@ pane.addEventListener('click',e=>{const b=e.target.closest('[data-alt],[data-col
   if(d.wall){setRoom(selRoom||curRoom.id,{wall:d.wall});return}
   if(d.add!==undefined){addPiece(+d.add);return}
   if(d.go){sel=d.go;selRoom=null;const i=itemById(sel);if(i){if(mode==='walk'){setMode('bird')}controls.target.set(i.x,0,i.z);camera.position.set(i.x,9,i.z+6);controls.update()}updateSel();tab('edit');return}
+  if(d.door!==undefined){const[i,st,all]=d.door.split('|');setDoor(+i,st,!!all);return}
   if(d.alt!==undefined){const[room,id]=d.alt.split('|');applyAlt(room,id);return}
   if(d.unsnap!==undefined){snaps.splice(+d.unsnap,1);renderPane();return}
   const a=d.act;if(!a)return;
   if(a==='move'){startMove(false)}else if(a==='l')turn(15);else if(a==='r')turn(-15);else if(a==='dup')dup();else if(a==='del')removeSel();
   else if(a==='reset'&&it){const o=origById(it.id);commit();Object.assign(it,clone(o));delete it.note;rebuildItem(it);updateSel();changed()}
+  else if(a==='flipdoor'&&selDoor!==null)flipDoor(selDoor);
   else if(a==='walkhere'){setMode('walk');goRoom(roomById(selRoom||curRoom.id))}
   else if(a==='undo')undo();
   else if(a==='resetall'){$('#resetq').innerHTML=`<div class="muted">Go back to the designer's original? Your changes and notes will be cleared (Undo still works).</div><div class="row" style="margin-top:6px"><button class="pri" data-act="resetyes">Yes, start over</button></div>`}
@@ -246,6 +270,7 @@ function dirWord(dx,dz){const ax=Math.abs(dx),az=Math.abs(dz);const h=dx>0?'righ
 function changes(){const out={};let count=0;const add=(room,t,id,note)=>{(out[room]||(out[room]=[])).push({t,id,note});count++};
   const nm=r=>roomById(r)?.name||r;
   for(const[room,id]of Object.entries(S.alts||{})){const L=ALTS[room]?.find(a=>a.id===id);if(L)add(nm(room),`Use alternative layout ${L.id}, "${L.name}", instead of the designer's layout: ${L.desc}`)}
+  for(const[i,st0]of Object.entries(S.doors||{})){const st=st0.replace('-flip','');const rs=doorRooms(OPENINGS[+i]);if(DOOR_WORDS[st])add(rs[0]?.name||'Doors',`Make the ${doorName(+i).replace(/^Door/,'door').replace(/^Front door/,'front door')} ${DOOR_WORDS[st]}, instead of a hinged door.`)}
   baseItems().forEach(o=>{const it=itemById(o.id);if(!it){add(nm(o.r),`Remove the ${o.n.toLowerCase()}.`);return}
     const L=[];const nmx=it.n.toLowerCase();
     if(it.s!==o.s)L.push(`Swap the ${nmx} for the "${(STYLES[it.t]||[]).find(s=>s[0]===it.s)?.[1]||it.s}" style.`);
@@ -327,5 +352,5 @@ try{if(!localStorage.getItem('rockvera-seen'))$('#modal').style.display='flex'}c
 function loop(t){const dt=Math.min(0.05,(t-last)/1000);last=t;step(dt);if(mode==='bird')placeLabels();if(dirty||keys.size||joy.x||joy.y){draw();dirty=false;placeMe()}requestAnimationFrame(loop)}
 rebuildShell();rebuildAll();resize();setMode('walk');goRoom(roomById('foyer'));me.x=toRealX(17.1);me.z=toRealZ(4.4);me.yaw=-100;applyWalkCam();renderPane();
 $('#loading').remove();requestAnimationFrame(loop);
-window.__rv={applyAlt,fx:()=>({composer,gtao,sun,renderer}),draw,pane:()=>document.querySelector('#pane'),makePdf,S:()=>S,setMode,goRoom,ROOMS,me,applyWalkCam,changes,camera,controls,grab,itemById,select:id=>{sel=id;updateSel();renderPane()}};
+window.__rv={applyAlt,setDoor,flipDoor,selectDoor:i=>{sel=null;selRoom=null;selDoor=i;tab('edit')},doorIds,doorName,slideSide:i=>slideSide(OPENINGS[i]),OPENINGS,pick:(x,y)=>pick({clientX:x,clientY:y}),fx:()=>({composer,gtao,sun,renderer}),draw,pane:()=>document.querySelector('#pane'),makePdf,S:()=>S,setMode,goRoom,ROOMS,me,applyWalkCam,changes,camera,controls,grab,itemById,select:id=>{sel=id;updateSel();renderPane()}};
 }

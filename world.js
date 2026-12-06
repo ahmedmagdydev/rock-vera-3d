@@ -34,7 +34,14 @@ const bodyMat=new THREE.MeshStandardMaterial({color:'#e7e1d8',roughness:0.9});
 const skirtMat=new THREE.MeshStandardMaterial({color:'#d9d1c4',roughness:0.6});
 export const wallMats={};ROOMS.forEach(R=>wallMats[R.id]=new THREE.MeshStandardMaterial({color:R.wall,roughness:0.92}));
 
-export function buildShell(scene,cut){
+// Which way a door can slide: +1 or -1 along the wall when there is a full leaf of solid wall on that side, else 0.
+export function slideSide(o,flip){if(!o.box)return 0;const[x0,z0,x1,z1]=o.box;const alongX=(x1-x0)>(z1-z0);const A0=alongX?x0:z0,A1=alongX?x1:z1,C=alongX?(z0+z1)/2:(x0+x1)/2,len=A1-A0;
+  const ok=(start,dir)=>{for(let s=0.03;s<=len+0.05;s+=0.05){const a=start+dir*s;const k=alongX?cellAt(a,C):cellAt(C,a);if(k<0||type[k]!==T.WALL)return false}return true};
+  const p=ok(A1,1),m=ok(A0,-1);return flip?(m?-1:p?1:0):(p?1:m?-1:0)}
+// The rooms on the two sides of an opening.
+export function doorRooms(o){if(!o.box)return[];const[x0,z0,x1,z1]=o.box;const alongX=(x1-x0)>(z1-z0);const cx=(x0+x1)/2,cz=(z0+z1)/2;
+  const a=alongX?roomAt(cx,z0-0.3):roomAt(x0-0.3,cz),b=alongX?roomAt(cx,z1+0.3):roomAt(x1+0.3,cz);return[a,b].filter((r,i,l)=>r&&l.indexOf(r)===i)}
+export function buildShell(scene,cut,doors={}){
   const grp=new THREE.Group();grp.name='shell';
   // wall bodies
   const geos=[];for(const t of[T.WALL,T.DOOR,T.OPEN,T.SLIDE,T.WIN,T.HIGH,T.RAIL])for(const r of rects(k=>type[k]===t)){const[x0,z0,x1,z1]=W(r);for(const[a,b]of bands(t,cut))geos.push(boxGeo(x0,z0,x1,z1,a,b))}
@@ -61,15 +68,28 @@ export function buildShell(scene,cut){
     const c=new THREE.Mesh(plane(rs,H,-1),new THREE.MeshStandardMaterial({color:'#f5f2ed',roughness:0.95}));c.userData.kind='ceiling';c.visible=!cut;grp.add(c)});
   const th=rects(k=>type[k]===T.DOOR||type[k]===T.OPEN||type[k]===T.SLIDE).map(W);grp.add(new THREE.Mesh(plane(th,0.001,1),floorMat('beigeMarble')));
   // doors, glass and railings
-  OPENINGS.forEach(o=>{if(!o.box)return;const[x0,z0,x1,z1]=o.box;const alongX=(x1-x0)>(z1-z0);const len=alongX?x1-x0:z1-z0,th=alongX?z1-z0:x1-x0;const cx=(x0+x1)/2,cz=(z0+z1)/2;
-    if(o.k==='door'){const leaf=new THREE.Group();const lw=len-0.04;const geo=new THREE.BoxGeometry(lw,2.08,0.045);geo.translate(lw/2,1.04,0);const d=new THREE.Mesh(geo,mat('walnut',o.front?'#3e2e24':'#5a4335'));leaf.add(d);
+  OPENINGS.forEach((o,oi)=>{if(!o.box)return;const[x0,z0,x1,z1]=o.box;const alongX=(x1-x0)>(z1-z0);const len=alongX?x1-x0:z1-z0,th=alongX?z1-z0:x1-x0;const cx=(x0+x1)/2,cz=(z0+z1)/2;
+    const flip=/-flip$/.test(doors[oi]||'');const style=o.k==='door'?(doors[oi]||'swing').replace('-flip',''):'';const sd=style!=='swing'&&style?slideSide(o,flip):0;
+    if(o.k==='door'&&style!=='swing'&&sd){
+      // sliding door: 'barn' runs on a rail on the wall face; 'pocket' slides into the wall. Both shown open.
+      const A0=alongX?x0:z0,A1=alongX?x1:z1,C0=alongX?z0:x0,C1=alongX?z1:x1,C=(C0+C1)/2;const sw=o.swing||1;
+      const P=(a,c,y)=>alongX?[a,y,c]:[c,y,a];const B=(la,h,tc)=>alongX?new THREE.BoxGeometry(la,h,tc):new THREE.BoxGeometry(tc,h,la);
+      const dm=mat('walnut',o.front?'#3e2e24':'#5a4335');const add=(m)=>{m.userData.door=oi;grp.add(m);return m};
+      if(style==='barn'){const face=sw>0?C1+0.035:C0-0.035,lw=len+0.1;const ac=sd>0?A1+lw/2-0.08:A0-lw/2+0.08;
+        add(new THREE.Mesh(B(lw,2.14,0.04),dm)).position.set(...P(ac,face,1.09));
+        const rl=len*2+0.25,rc=sd>0?A0-0.05+rl/2:A1+0.05-rl/2;const rail=add(new THREE.Mesh(B(rl,0.035,0.03),FIX.black));rail.position.set(...P(rc,face+(sw>0?0.015:-0.015),2.2));
+        const pull=add(new THREE.Mesh(B(0.025,0.4,0.03),FIX.black));pull.position.set(...P(ac-sd*(lw/2-0.07),face+(sw>0?0.035:-0.035),1.0))}
+      else{const lw=len,ac=sd>0?A1+lw/2-0.04:A0-lw/2+0.04;add(new THREE.Mesh(B(lw,2.08,0.04),dm)).position.set(...P(ac,C,1.04));
+        const fl=add(new THREE.Mesh(B(0.012,0.18,0.05),FIX.black));fl.position.set(...P(ac-sd*(lw/2-0.01),C,1.0))}
+      const fm=mat('walnut','#4a3a2e');const fr=alongX?[[x0,cz,0.04,th+0.04],[x1,cz,0.04,th+0.04]]:[[cx,z0,th+0.04,0.04],[cx,z1,th+0.04,0.04]];fr.forEach(([x,z,w,dd])=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,2.12,dd),fm);m.position.set(x,1.06,z);m.userData.door=oi;grp.add(m)})}
+    else if(o.k==='door'){const leaf=new THREE.Group();const lw=len-0.04;const geo=new THREE.BoxGeometry(lw,2.08,0.045);geo.translate(lw/2,1.04,0);const d=new THREE.Mesh(geo,mat('walnut',o.front?'#3e2e24':'#5a4335'));leaf.add(d);
       const hnd=new THREE.Mesh(new THREE.BoxGeometry(0.14,0.025,0.03),FIX.black);hnd.position.set(lw-0.08,1.0,0.04);leaf.add(hnd);const h2=hnd.clone();h2.position.z=-0.04;leaf.add(h2);
       const sw=o.swing||1;
       // swing open by 90° into the chosen side
       if(alongX){leaf.rotation.y=0;leaf.position.set(x0+0.02,0,sw>0?z1+0.02:z0-0.02);leaf.rotation.y=sw>0?-Math.PI/2:Math.PI/2}else{leaf.position.set(sw>0?x1+0.02:x0-0.02,0,z0+0.02);leaf.rotation.y=sw>0?0:Math.PI;if(sw<0){leaf.position.z=z1-0.02}}
-      grp.add(leaf);
+      leaf.traverse(m=>m.userData.door=oi);grp.add(leaf);
       // frame
-      const fm=mat('walnut','#4a3a2e');const fr=alongX?[[x0,cz,0.04,th+0.04],[x1,cz,0.04,th+0.04]]:[[cx,z0,th+0.04,0.04],[cx,z1,th+0.04,0.04]];fr.forEach(([x,z,w,dd])=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,2.12,dd),fm);m.position.set(x,1.06,z);grp.add(m)})}
+      const fm=mat('walnut','#4a3a2e');const fr=alongX?[[x0,cz,0.04,th+0.04],[x1,cz,0.04,th+0.04]]:[[cx,z0,th+0.04,0.04],[cx,z1,th+0.04,0.04]];fr.forEach(([x,z,w,dd])=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,2.12,dd),fm);m.position.set(x,1.06,z);m.userData.door=oi;grp.add(m)})}
     if(o.k==='win'||o.k==='high'||o.k==='slide'){const[y0,y1]=o.k==='win'?[0.9,2.3]:o.k==='high'?[1.55,2.2]:[0.0,2.45];const g=new THREE.Mesh(new THREE.BoxGeometry(alongX?len:0.02,y1-y0,alongX?0.02:len),FIX.glass);g.position.set(cx,(y0+y1)/2,cz);g.userData.kind='glass';if(!cut||o.k!=='high')grp.add(g);
       const fm=FIX.black;const n=o.k==='slide'?4:Math.max(1,Math.round(len/1.0));for(let i=0;i<=n;i++){const t=-len/2+len*i/n;const m=new THREE.Mesh(new THREE.BoxGeometry(alongX?0.04:0.05,y1-y0,alongX?0.05:0.04),fm);m.position.set(alongX?cx+t:cx,(y0+y1)/2,alongX?cz:cz+t);if(!cut||y1<1.3)grp.add(m)}
       if(o.k==='slide'){grp.children[grp.children.length-1].visible=true}}
